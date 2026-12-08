@@ -1,0 +1,37 @@
+menu "Passport Tasks application"
+
+    config PASSPORT_NAME
+        string "Device name"
+        default "PASSPORT-A"
+        help
+            Identifies this passport in reports and completions (sent as `by`).
+            Give each device its own name, for example PASSPORT-A and PASSPORT-B.
+
+    config PASSPORT_WIFI_SSID
+        string "Wi-Fi SSID"
+        default ""
+        help
+            SSID the device joins to reach the n8n webhooks.
+            Real credentials belong in the local, git-ignored sdkconfig only.
+            Leave empty to make the Tasks page report "Set Wi-Fi in menuconfig".
+
+    config PASSPORT_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+        help
+            Password for PASSPORT_WIFI_SSID. Stored in the local sdkconfig, which
+            is git-ignored; never commit real credentials.
+
+    config PASSPORT_API_BASE_URL
+        string "Passport API base URL"
+        default "https://n8n.dropstudio.design/webhook"
+        help
+            Base URL of the n8n webhooks. The device calls, relative to this:
+              POST /passport/tasks          list tasks
+              POST /passport/task-complete  mark a task done
+              POST /passport/voice-task     create a task from speech
+              POST /passport/task-report    send a spoken report for a task
+            DropOS URLs and actions stay inside n8n, so server changes do not
+            require reflashing the device.
+
+endmenu

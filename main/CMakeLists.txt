@@ -1,5 +1,6 @@
 idf_component_register(
     SRCS "main.c"
+         "app_ui.c"
          "demo_navigation.c"
          "ui_pixel.c"
          "ui_pixel_math.c"
@@ -11,6 +12,15 @@ idf_component_register(
          "demo_wifi.c"
          "demo_ble.c"
          "demo_low_power.c"
+         "mini_json.c"
+         "voice_task_logic.c"
+         "passport_voice_ble.c"
+         "voice_playback.c"
+         "passport_wifi.c"
+         "passport_api.c"
+         "passport_link.c"
+         "passport_tasks_logic.c"
+         "demo_tasks.c"
     INCLUDE_DIRS "."
-    REQUIRES bsp bt esp_event esp_hw_support esp_netif esp_timer esp_wifi nvs_flash
+    REQUIRES bsp bt esp_event esp_hw_support esp_http_client esp_netif esp_timer esp_wifi json mbedtls nvs_flash
 )

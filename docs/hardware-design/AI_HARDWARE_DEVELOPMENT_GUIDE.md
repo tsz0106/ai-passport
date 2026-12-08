@@ -29,14 +29,14 @@ The target is the ESP32-C3 FoloToy AI Passport with ESP-IDF 5.5.3. It has 8 MB F
 | Subsystem | Device or mode | Resource | Firmware support |
 | --- | --- | --- | --- |
 | MCU | ESP32-C3 | 8 MB Flash, no PSRAM | Configured |
-| Display | ST7789P3, 240 × 320, RGB565 | SPI2, 80 MHz, mode 0 | Driver and validation page |
+| Display | ST7789P3, 240 × 320, RGB565 | SPI2, 40 MHz, mode 0 | Driver and validation page |
 | Backlight | LCD LED | GPIO21, LEDC 5 kHz/10 bit | PWM brightness control |
 | Buttons | UP/DOWN/OK resistor ladder | GPIO0 / ADC1_CH0 | Events and live-voltage page |
 | Audio | ES8311 playback and microphone | shared I2C + I2S0 full duplex | Playback and recording page |
 | Battery | CW2017 fuel gauge | shared I2C0, address `0x63` | Optional SOC and voltage driver |
 | Wi-Fi | 2.4 GHz station | initialized by the demo | Scan page |
 | Bluetooth LE | NimBLE peripheral | initialized by the demo | Non-connectable advertising page |
-| Low power | light/deep sleep | RTC timer and GPIO0 key wake | 2 s light and 5 s deep-sleep modes |
+| Low power | light/deep sleep | RTC timer wake | 2 s light and 5 s deep-sleep modes |
 | Console | USB Serial/JTAG | native USB GPIO18/19 | Configured |
 
 ## 3. Pin map and resource ownership
@@ -53,7 +53,7 @@ This table describes the signals allocated by the current BSP and build configur
 | 5 | I2S BCLK | output | shared by TX/RX |
 | 6 | I2S MCLK | output | required by codec configuration |
 | 7 | I2C SCL | bidirectional open drain | ES8311 and CW2017 share I2C0 |
-| 8 | LCD SCLK | SPI output | SPI2, 80 MHz, mode 0 |
+| 8 | LCD SCLK | SPI output | SPI2, 40 MHz, mode 0 |
 | 9 | LCD MOSI | SPI output | no MISO; display cannot be read |
 | 10 | I2C SDA | bidirectional open drain | internal pull-up enabled; suitable external pull-ups still expected |
 | 18/19 | USB Serial/JTAG | USB | reserve for console |
@@ -97,23 +97,15 @@ app_main
   └─ LVGL menu and independent demo pages
 ```
 
-Display/LVGL is a hard dependency. Buttons, audio, and battery are soft dependencies whose pages show `[FAIL]` while other pages remain available. Public BSP APIs are under `components/bsp/include/`. Successful display, button, audio, and LVGL initialization is idempotent. Display, button, and audio partial failures release resources acquired by the BSP. Failed LVGL display/callback registration removes the display but retains the initialized port for retry; port initialization itself failing requires a reboot because its asynchronous cleanup has no public completion handshake. Other incomplete lower-level rollbacks are reported and prevent live handles from being overwritten. Serialize BSP initialization from one owner; there is no universal BSP deinitialization API.
+Display/LVGL is a hard dependency. Buttons, audio, and battery are soft dependencies whose pages show `[FAIL]` while other pages remain available. Public BSP APIs are under `components/bsp/include/`. Successful display, button, audio, and LVGL initialization is idempotent. Display, button, and audio partial failures release resources acquired by the BSP; failed LVGL display registration deinitializes its port. The caller can correct the fault and retry, while an incomplete lower-level rollback is reported and prevents a handle from being overwritten. There is no universal BSP deinitialization API.
 
-Button callbacks run in the shared `esp_timer` task. They only enqueue input and return; the demo lifecycle task handles navigation and starts or stops slow services without holding the LVGL lock. Page exit first completes a bounded producer stop, then deletes timers and UI objects while holding the lock. Audio and light-sleep workers use cooperative cancellation and an explicit exit handshake rather than forced task deletion. The low-power worker force-suspends and verifies ES8311 before either sleep mode and resumes it after light sleep. For deep sleep it first hands the shared ADC key pad back to a digital input with its pull-up restored and arms GPIO0 as a low-level key wake source alongside the RTC timer, then suspends and verifies CW2017, force-suspends ES8311, stops and releases I2S, releases the shared I2C pins, blocks further LVGL flushes, sleeps the LCD, and holds its safe pin levels before entering deep sleep. A key-pad hand-off failure restarts the device, since the hand-off is terminal and returning to the page would leave it alive without usable buttons; other peripheral failures are logged but do not strand the system awake. An unexpected return after terminal pin release also causes a restart. Deep-sleep wake also restarts the application and follows normal BSP initialization.
+Button callbacks run in the shared `esp_timer` task. They only enqueue input and return; the demo lifecycle task handles navigation and starts or stops slow services without holding the LVGL lock. Page exit first completes a bounded producer stop, then deletes timers and UI objects while holding the lock. Audio and light-sleep workers use cooperative cancellation and an explicit exit handshake rather than forced task deletion. The low-power worker force-suspends and verifies ES8311 before either sleep mode and resumes it after light sleep. For deep sleep it suspends and verifies CW2017 first, force-suspends ES8311, stops and releases I2S, releases the shared I2C pins, blocks further LVGL flushes, sleeps the LCD, and holds its safe pin levels before entering deep sleep. Individual peripheral failures are logged but do not strand the system awake; an unexpected return after terminal pin release causes a restart. Deep-sleep wake also restarts the application and follows normal BSP initialization.
 
 Wi-Fi, NimBLE, and sleep use ESP-IDF directly rather than the BSP. `demo_radio.c` owns shared NVS, `esp_netif`, and default-event-loop setup. Wi-Fi and Bluetooth pages allocate their radio stacks after page creation and stop/deinitialize them before page deletion. Do not erase NVS to hide partition errors. Deep sleep restarts the application and the demo uses RTC slow memory for the wake counter.
 
-Audio, low-power, and BLE workers acknowledge completion only after their final
-shared-state access, then park until the lifecycle owner deletes them. A timed-out
-stop retains the task handle and completion semaphore for retry; do not let an
-old worker clear a replacement task's handle. Wi-Fi uses checked netif creation,
-attachment and handler registration; BLE checks host task creation and cleans up
-without calling host-stop when no task was created. Allocation failure must not
-be hidden behind an SDK helper that asserts or ignores task-creation results.
-
 ## 5. Display and LVGL
 
-- Panel: ST7789P3, 240 × 320 portrait, RGB565, SPI2 MOSI-only at 80 MHz, mode 0.
+- Panel: ST7789P3, 240 × 320 portrait, RGB565, SPI2 MOSI-only at 40 MHz, mode 0.
 - `BSP_LCD_INVERT_COLOR=1`; change inversion only after measurement with the replacement panel.
 - Reset is software-only, gap is `(0, 0)`, X/Y mirroring is disabled, and LVGL rotation may override lower-level mirror settings.
 - The vendor porch, power, and gamma sequence in `bsp_display.c` is panel-specific. Do not treat it as a universal ST7789 sequence.
@@ -122,10 +114,6 @@ be hidden behind an SDK helper that asserts or ignores task-creation results.
 The LVGL DMA buffer is one `240 × 20` RGB565 buffer, about 9.6 KB; the LVGL internal pool is 24 KB. Do not add large/double buffers without checking internal RAM, the largest contiguous heap block, and I2S DMA.
 
 The final LVGL RGB565 flush is masked to a global 30 px radius, so the four areas outside the rounded screen remain pure black during page changes as well as normal rendering. The mask is applied directly to the partial draw buffer and does not use root-screen `clip_corner`; full-screen rounded clipping requires an ARGB intermediate layer that can exhaust the 24 KB LVGL pool on this no-PSRAM target. Keep this behavior in the display integration instead of duplicating corner decorations in individual pages.
-
-Register the display and rounding callback under the same recursive LVGL port
-lock, before the first flush. Registration failure must not leave an unmasked
-display running or reinitialize a port whose previous task may still be alive.
 
 Before terminal deep sleep, stop new page work and hold the LVGL lock long enough to finish any current flush. `bsp_display_prepare_deep_sleep()` then sends display-off and Sleep In, stops the backlight PWM at low level, drives CS high and SCLK/MOSI/DC/backlight low, enables per-pin hold, and enables the ESP32-C3 global deep-sleep hold. `bsp_display_init()` disables the global and per-pin holds before SPI or LEDC takes ownership after wake. This terminal API is not a reversible display blanking operation and must be followed immediately by deep sleep or restart.
 
@@ -142,11 +130,7 @@ GPIO0 has an external 10 kΩ pull-up to 3.3 V. UP, DOWN, and OK connect it to gr
 | OK | about 595 mV | `[447, 1900)` mV |
 | Released | about 3300 mV | outside all windows |
 
-Do not replace the external resistor with the inaccurate internal pull-up. The BSP owns one ADC1 oneshot unit and calibration handle, shared by its static drivers through the public `iot_button` driver interface and by voltage reads. Attenuation is `ADC_ATTEN_DB_12`; one averaged sample is reused across the three keys in each polling cycle. Half-open windows prevent overlapping keys at a boundary. Calibration failure aborts initialization and rolls back; read/conversion failures are inactive readings, never a zero-voltage UP press. The BSP avoids the dependency's ADC index registry so partial allocation failure cannot strand an occupied index on retry. The BSP also passes the press timing explicitly (`BSP_BTN_SHORT_PRESS_MS` = 180 ms, `BSP_BTN_LONG_PRESS_MS` = 500 ms, in `bsp_pins.h`) instead of relying on the component's Kconfig defaults of 180 / 1500 ms: holding a key for 1.5 s before a long press registers is slow on this three-key device. The component's `BUTTON_LONG_PRESS_TIME_MS` Kconfig lower bound is also 500 ms, so a shorter long press can only be passed in code.
-
-The pad reports one key at a time: two keys held together produce a voltage outside every window, so applications must not design two-key gestures. The three drivers share one decoded key with a key lock: from idle, a window must stay stable for `BSP_BTN_CONFIRM_MS` (40 ms) before it is reported as pressed, which also skips the windows the voltage sweeps through while a key goes down; once a key is locked, any other reading, including the released level, must last `BSP_BTN_HOLD_MS` (120 ms) before the decoded key changes. A brief contact break inside a held key sweeps the node voltage up through every window above it and lasts longer than the button component's ~10 ms debounce, so without the lock a held key could report its neighbour or end early. The cost is that press events arrive about 40 ms later and release events about 120 ms later, and the measured press duration grows by about 80 ms. `bsp_button_glitch_count()` counts readings absorbed by the lock; a count that grows during long presses indicates an intermittent contact. Read failures count as no key: they cannot press a key, and a held key survives them within the hold time. See the [long-press misread write-up](../reference/shinku-chen/adc-ladder-keypad-long-press-misread.md) for the measurements behind these values.
-
-Callbacks originate in the button component's shared `esp_timer` task and must only enqueue work or perform similarly bounded operations.
+Do not replace the external resistor with the inaccurate internal pull-up. The BSP creates one ADC1 oneshot unit and shares it with all button devices and voltage reads. Attenuation is `ADC_ATTEN_DB_12`. Callbacks originate in the button component's shared `esp_timer` task and must only enqueue work or perform similarly bounded operations.
 
 Calibrate thresholds using multiple boards, charge levels, and reasonable temperatures; leave margin between measured distributions rather than relying only on divider theory.
 
@@ -169,7 +153,6 @@ The MCU is I2S master and the ES8311 is slave. I2S0 TX/RX shares MCLK GPIO6, BCL
 - Call `bsp_audio_set_format()` before PCM I/O.
 - A format change must close and reopen `esp_codec_dev`; an already open device is not reconfigured.
 - Preserve the I2S enable/disable sequence around close/open.
-- Track underlying I2C and I2S configuration errors even when codec-dev drops their return values. Failed opens and format changes release codec objects, force suspend and stop I2S; retries recreate the codec instead of reusing partial opened/enabled state. Sleep also releases codec objects before the final forced register sequence; wake recreates them and restores format and volume while retaining the shared bus and channels. A failed codec-reference release requires reboot rather than a false successful recovery. Repeated sleep calls retain an earlier failure result until recovery.
 - Do not write ES8311 clock-divider registers after open; the driver derives them from sample rate and 256×fs MCLK.
 - Keep `no_dac_ref=true` for mono microphone input; false can produce all-zero capture.
 - Microphone analog gain is 30 dB; output volume is a separate 0–100% value.
@@ -183,9 +166,6 @@ The MCU is I2S master and the ES8311 is slave. I2S0 TX/RX shares MCLK GPIO6, BCL
 
 The audio demo's three-second recording buffer is about 96 KB and is the largest transient heap allocation. Prefer chunked streaming for longer audio. Its worker checks cancellation between PCM chunks and acknowledges exit before the page is deleted; retain that bounded handshake when extending the demo.
 
-Failed recording reads show `recording failed` and discard the partial capture;
-only a complete recording and playback may show `done`.
-
 ### 8.1 Crackles while navigating or saving
 
 When extending the tone demo into continuous BGM with UI updates and NVS saves, button-correlated crackles can come from interrupted PCM delivery, even if that button plays no sound. Check these two paths separately before changing the sound effect or volume:
@@ -197,26 +177,7 @@ IRAM-safe interrupts do not keep a Flash-resident producer running or provide un
 
 ## 9. CW2017 fuel gauge
 
-The configured cell is Wanli New Energy 500 mAh, using profile2 / XIL40X dated
-2026-10-20. The exact [80-byte vendor profile](../../assets/battery/wanli-500mah-profile2-xil40x-20261020.txt)
-and its [source/hash record](../../assets/README.md#battery-profiles) are retained
-with the firmware. It replaces the previous cell profile; equal nominal capacity
-does not make profiles interchangeable. This change does not alter the charging
-circuit, current, voltage limits, pin map, Flash partitions, or NVS format.
-
-Initialization reads VERSION and checks the profile update flag plus all 80 profile bytes. When needed, it puts the gauge to sleep, writes and verifies the configured profile, sets the update flag, restarts the gauge with the required `0x30` to `0x00` sequence, and waits up to five seconds for a valid SOC (both SOC and voltage must be plausible; the zero pair read inside the post-restart recompute window does not pass). A timeout degrades softly: the handle is kept, runtime reads keep returning the gauge's live values, and a retry re-runs only the wait. A matching profile is reused without rewriting. The ready log reports observed SOC and voltage (`-1` means an unavailable read). Replacing the cell requires a matching vendor-generated profile and renewed charge/discharge validation.
-
-The readiness check accepts SOC in the range 0..100; it does not wait for a
-nonzero voltage measurement. A successful initialization therefore does not
-guarantee that the first SOC/voltage snapshot has settled after a profile update.
-Recheck subsequent readings rather than treating an initial zero as calibration
-evidence.
-
-On an upgrade, check the first boot's profile-write and ready logs, then reboot
-and confirm the matching-profile path and plausible SOC/mV. A successful write,
-readback, or boot does not establish SOC accuracy across charge/discharge cycles,
-temperatures, or loads. Boards retaining another cell need that cell's matching
-profile, not this replacement merely because the capacity is also 500 mAh.
+Initialization reads VERSION and checks the profile update flag plus all 80 profile bytes. When needed, it puts the gauge to sleep, writes and verifies the supplied profile for the specified 520 mAh cell, sets the update flag, restarts the gauge with the required `0x30` to `0x00` sequence, and waits up to five seconds for a valid SOC. Replacing the cell requires a matching vendor-generated profile and renewed charge/discharge validation.
 
 - SOC uses registers `0x04–0x05`; values above 100 are treated as not ready and return `-1`.
 - Voltage uses the 14-bit value at `0x02–0x03`, converted as `raw × 312.5 µV`, and returned in mV.
@@ -283,15 +244,9 @@ General board acceptance:
 
 - Stable USB Serial/JTAG logs without reboot loops, assertions, watchdogs, or persistent errors.
 - I2C scan sees ES8311 at `0x18` and, when fitted, CW2017 at `0x63`.
-- In the baseline test demo, UP/DOWN wraps menu navigation, OK click enters, and OK long press returns. Derivative applications validate their own redesigned navigation and controls.
-- An optional peripheral failure degrades only the dependent feature (disabling its test page in the baseline demo), without blocking unrelated functionality.
+- UP/DOWN wraps menu navigation, OK click enters, and OK long press returns.
+- An optional peripheral failure disables only its page.
 - Repeated navigation and operation do not leak heap, tasks, timers, or objects.
-
-The menu operations, page names, and timings below are baseline hardware-test
-examples, not a required application UI. Derivative applications must follow the
-[mandatory UI redesign rule](../development/ai-guide.md#mandatory-ui-redesign-for-derivative-applications)
-and exercise the relevant hardware checks through their own flows; do not retain
-the demo test UI just to follow these examples.
 
 | Change | Required physical observations |
 | --- | --- |

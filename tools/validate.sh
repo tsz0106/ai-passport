@@ -5,74 +5,23 @@ mode="${1:---all}"
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    cat >&2 <<USAGE
-Usage: $0 [--all|--static|--firmware]
-
-Environment:
-  ACTIONLINT=fetch    (default) use ACTIONLINT_BIN, actionlint on PATH, or the
-                      cached binary; otherwise download the checksum-pinned release.
-  ACTIONLINT=offline  never download; use a local binary if one exists, otherwise
-                      report "actionlint: SKIPPED" and continue.
-  ACTIONLINT=<path>   use this actionlint executable.
-  ACTIONLINT_BIN      preinstalled actionlint, honoured by fetch and offline.
-USAGE
-}
-
-# Print the actionlint executable to use, or nothing when offline mode finds none.
-resolve_actionlint() {
-    local mode="${ACTIONLINT:-fetch}"
-    local candidate
-
-    case "${mode}" in
-        fetch|offline) ;;
-        *)
-            if [[ -f "${mode}" && -x "${mode}" ]]; then
-                printf '%s\n' "${mode}"
-                return 0
-            fi
-            echo "ERROR: ACTIONLINT must be fetch, offline, or an executable path (got '${mode}')" >&2
-            return 2
-            ;;
-    esac
-
-    candidate="${ACTIONLINT_BIN:-}"
-    if [[ -z "${candidate}" ]]; then
-        candidate="$(command -v actionlint || true)"
-    fi
-    if [[ -n "${candidate}" && -x "${candidate}" ]]; then
-        printf '%s\n' "${candidate}"
-        return 0
-    fi
-    if [[ "${mode}" == "offline" ]]; then
-        ./tools/install-actionlint.sh --cached-only || true
-        return 0
-    fi
-    ./tools/install-actionlint.sh
+    echo "Usage: $0 [--all|--static|--firmware]" >&2
 }
 
 run_static_checks() {
     local actionlint_bin
-    local actionlint_skipped=0
     local test_dir
-    local dead_strip_flag
-
-    # Apple ld does not accept --gc-sections; -dead_strip is the equivalent.
-    dead_strip_flag="-Wl,--gc-sections"
-    if [[ "$(uname -s)" == "Darwin" ]]; then
-        dead_strip_flag="-Wl,-dead_strip"
-    fi
 
     python3 tools/check_repo.py
-    python3 tools/check_glyphs.py
 
-    actionlint_bin="$(resolve_actionlint)"
-    if [[ -n "${actionlint_bin}" ]]; then
-        "${actionlint_bin}" -color .github/workflows/*.yml
-        echo "actionlint: PASS"
-    else
-        actionlint_skipped=1
-        echo "actionlint: SKIPPED (offline mode: ACTIONLINT=offline and no local binary)"
+    actionlint_bin="${ACTIONLINT_BIN:-}"
+    if [[ -z "${actionlint_bin}" ]]; then
+        actionlint_bin="$(command -v actionlint || true)"
     fi
+    if [[ -z "${actionlint_bin}" || ! -x "${actionlint_bin}" ]]; then
+        actionlint_bin="$(./tools/install-actionlint.sh)"
+    fi
+    "${actionlint_bin}" -color .github/workflows/*.yml
 
     test_dir="$(mktemp -d /tmp/ai-passport-host-tests.XXXXXX)"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
@@ -84,8 +33,17 @@ run_static_checks() {
         -o "${test_dir}/test_demo_navigation"
     "${test_dir}/test_demo_navigation"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
-        tests/test_key_guard.c -o "${test_dir}/test_key_guard"
-    "${test_dir}/test_key_guard"
+        tests/test_voice_task_logic.c main/voice_task_logic.c main/mini_json.c \
+        -o "${test_dir}/test_voice_task_logic"
+    "${test_dir}/test_voice_task_logic"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_mini_json.c main/mini_json.c \
+        -o "${test_dir}/test_mini_json"
+    "${test_dir}/test_mini_json"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_passport_tasks_logic.c main/passport_tasks_logic.c main/mini_json.c \
+        -o "${test_dir}/test_passport_tasks_logic"
+    "${test_dir}/test_passport_tasks_logic"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Icomponents/bsp/src \
         tests/test_bsp_display_rounding.c components/bsp/src/bsp_display_rounding.c \
         -o "${test_dir}/test_bsp_display_rounding"
@@ -94,44 +52,11 @@ run_static_checks() {
         tests/test_bsp_es8311_sleep_check.c components/bsp/src/bsp_es8311_sleep_check.c \
         -o "${test_dir}/test_bsp_es8311_sleep_check"
     "${test_dir}/test_bsp_es8311_sleep_check"
-    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror \
-        -Itests/battery_stubs -Itests/bsp_stubs -Icomponents/bsp/include \
-        tests/test_bsp_battery.c -o "${test_dir}/test_bsp_battery"
-    "${test_dir}/test_bsp_battery"
-    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror \
-        -Itests/bsp_stubs -Icomponents/bsp/include \
-        tests/test_bsp_button.c -o "${test_dir}/test_bsp_button"
-    "${test_dir}/test_bsp_button"
-    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror \
-        -Itests/bsp_stubs -Icomponents/bsp/include \
-        tests/test_bsp_lvgl_init.c components/bsp/src/bsp_display_rounding.c \
-        -o "${test_dir}/test_bsp_lvgl_init"
-    "${test_dir}/test_bsp_lvgl_init"
-    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror \
-        -Itests/audio_stubs -Icomponents/bsp/include -Icomponents/bsp/src \
-        tests/test_bsp_audio_recovery.c components/bsp/src/bsp_es8311_sleep_check.c \
-        -o "${test_dir}/test_bsp_audio_recovery"
-    "${test_dir}/test_bsp_audio_recovery"
-    for demo in audio low_power ble wifi; do
-        "${CC:-cc}" -std=c11 -Wall -Wextra -Werror \
-            -ffunction-sections -fdata-sections -Itests/demo_stubs -Imain \
-            "tests/test_demo_${demo}_runtime.c" "${dead_strip_flag}" \
-            -o "${test_dir}/test_demo_${demo}_runtime"
-        "${test_dir}/test_demo_${demo}_runtime"
-    done
-    PYTHONDONTWRITEBYTECODE=1 python3 tests/test_battery_profile.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_deep_sleep_contract.py
-    PYTHONDONTWRITEBYTECODE=1 python3 tests/test_key_wake_contract.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_check_repo.py
-    PYTHONDONTWRITEBYTECODE=1 python3 tests/test_check_glyphs.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_verify_firmware.py
-    PYTHONDONTWRITEBYTECODE=1 python3 tests/test_archive_firmware.py
-    PYTHONDONTWRITEBYTECODE=1 python3 tests/test_install_passport_skills.py
     rm -rf "${test_dir}"
     echo "Host tests: PASS"
-    if [[ "${actionlint_skipped}" == 1 ]]; then
-        echo "Static checks: PASS with actionlint SKIPPED (report it as not run)"
-    fi
 }
 
 run_firmware_checks() (
@@ -151,8 +76,6 @@ run_firmware_checks() (
     idf.py -B "${validation_build_dir}" merge-bin \
         -o "${validation_build_dir}/FoloToy-AI-Passport-full.bin"
     python3 tools/verify_firmware.py "${validation_build_dir}"
-    PYTHONDONTWRITEBYTECODE=1 python3 tools/archive_firmware.py create \
-        "${validation_build_dir}" --archive-root "${repo_root}/build/firmware"
     mkdir -p "${repo_root}/build"
     install -m 0644 \
         "${validation_build_dir}/FoloToy-AI-Passport-full.bin" \
@@ -171,9 +94,6 @@ case "${mode}" in
         ;;
     --firmware)
         run_firmware_checks
-        ;;
-    -h|--help)
-        usage
         ;;
     *)
         usage

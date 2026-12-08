@@ -5,15 +5,12 @@
 #include "bsp_pins.h"
 #include "esp_lvgl_port.h"
 #include "esp_log.h"
-#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "bsp_lvgl";
 
-#define BSP_LVGL_DRAW_BUFFER_LINES 40
-
 static lv_display_t *s_disp;
-static bool s_port_initialized;
-static bool s_port_init_failed;
 
 static void rounded_flush_event(lv_event_t *event)
 {
@@ -29,28 +26,22 @@ static void rounded_flush_event(lv_event_t *event)
     if (draw_buf->header.stride < (uint32_t)width * sizeof(uint16_t)) return;
 
     for (int32_t y = area->y1; y <= area->y2; ++y) {
-        uint16_t *row = (uint16_t *)(draw_buf->data +
-                                     (y - area->y1) * draw_buf->header.stride);
-        int32_t visible_x1;
-        int32_t visible_x2;
-        if (!bsp_display_rounded_row_span(y, BSP_LCD_W, BSP_LCD_H,
-                                          BSP_LVGL_SCREEN_RADIUS, &visible_x1,
-                                          &visible_x2)) {
-            memset(row, 0, (size_t)width * sizeof(uint16_t));
+        if (y >= BSP_LVGL_SCREEN_RADIUS &&
+            y < BSP_LCD_H - BSP_LVGL_SCREEN_RADIUS) {
             continue;
         }
-        // Only clear pixels outside the visible span. The port swaps RGB565
-        // bytes after this event; black is 0 in either byte order.
-        const int32_t clear_left_end = visible_x1 > area->x2 ? area->x2 : visible_x1 - 1;
-        const int32_t clear_right_start = visible_x2 < area->x1 ? area->x1 : visible_x2 + 1;
-        for (int32_t x = area->x1; x <= clear_left_end; ++x) {
-            row[x - area->x1] = 0;
-        }
-        for (int32_t x = clear_right_start; x <= area->x2; ++x) {
-            row[x - area->x1] = 0;
+
+        uint16_t *row = (uint16_t *)(draw_buf->data +
+                                     (y - area->y1) * draw_buf->header.stride);
+        for (int32_t x = area->x1; x <= area->x2; ++x) {
+            if (bsp_display_pixel_outside_rounded_rect(
+                    x, y, BSP_LCD_W, BSP_LCD_H, BSP_LVGL_SCREEN_RADIUS)) {
+                // The port swaps RGB565 bytes after this event; black is 0 in
+                // either byte order, so masking here is safe.
+                row[x - area->x1] = 0;
+            }
         }
     }
-
 }
 
 lv_display_t *bsp_lvgl_init(void) {
@@ -60,28 +51,19 @@ lv_display_t *bsp_lvgl_init(void) {
         return NULL;
     }
 
-    if (!s_port_initialized) {
-        // Port 2.9.0 has no public completion handshake for asynchronous deinit.
-        // Never overwrite a possibly live context after a partial port failure.
-        if (s_port_init_failed) {
-            ESP_LOGE(TAG, "LVGL port 初始化未完成，需重启后重试");
-            return NULL;
-        }
-        const lvgl_port_cfg_t pc = ESP_LVGL_PORT_INIT_CONFIG();
-        if (lvgl_port_init(&pc) != ESP_OK) {
-            s_port_init_failed = true;
-            ESP_LOGE(TAG, "lvgl_port_init 失败，需重启后重试");
-            return NULL;
-        }
-        s_port_initialized = true;
+    const lvgl_port_cfg_t pc = ESP_LVGL_PORT_INIT_CONFIG();
+    if (lvgl_port_init(&pc) != ESP_OK) {
+        ESP_LOGE(TAG, "lvgl_port_init 失败");
+        return NULL;
     }
 
     const lvgl_port_display_cfg_t dc = {
         .panel_handle = bsp_display_panel(),
         .io_handle    = bsp_display_io(),
-        // ⚠ C3 无 PSRAM,DMA 只能用内部 RAM。40 行单缓冲约 19.2KB，
-        // 可减少窗口命令和队列提交次数；仍保留单缓冲，避免双缓冲挤压音频/Wi-Fi。
-        .buffer_size   = (uint32_t)BSP_LCD_W * BSP_LVGL_DRAW_BUFFER_LINES,
+        // ⚠ C3 无 PSRAM,DMA 只能用内部 RAM(总共约 150KB)。
+        // 20 行单缓冲 ≈ 9.6KB;若改成 40 行双缓冲(≈37.5KB)会把 I2S 等外设的
+        // DMA 描述符挤到 NO_MEM。刷新略慢但稳。
+        .buffer_size   = (uint32_t)BSP_LCD_W * 20,
         .double_buffer = false,
         .hres = BSP_LCD_W, .vres = BSP_LCD_H,
         // 旋转/镜像必须在这里配:esp_lvgl_port 注册显示时会重新下发 MADCTL,
@@ -90,34 +72,20 @@ lv_display_t *bsp_lvgl_init(void) {
         // swap_bytes:LVGL 输出小端 RGB565,ST7789 走 SPI 要大端 → 需交换高低字节。
         .flags = { .buff_dma = true, .swap_bytes = true },
     };
-    // The port mutex is recursive. Keep registration and the mask callback in
-    // one critical section, before the new display can produce its first flush.
-    if (!lvgl_port_lock(0)) {
-        ESP_LOGE(TAG, "LVGL 初始化加锁失败");
-        return NULL;
-    }
-    lv_display_t *disp = lvgl_port_add_disp(&dc);
-    bool mask_registered = false;
-    if (disp) {
-        // LVGL 9.5 returns void here; check the list while still holding the lock.
-        const uint32_t count = lv_display_get_event_count(disp);
-        lv_display_add_event_cb(disp, rounded_flush_event, LV_EVENT_FLUSH_START, NULL);
-        mask_registered = lv_display_get_event_count(disp) == count + 1;
-    }
-    if (!mask_registered) {
-        ESP_LOGE(TAG, "LVGL display 或圆角回调注册失败");
-        if (disp) lvgl_port_remove_disp(disp);
-        lvgl_port_unlock();
-        // Retain the initialized port for retry. Deinit is asynchronous and can
-        // race the next init (or even run before the task sets running=true).
+    s_disp = lvgl_port_add_disp(&dc);
+    if (!s_disp) {
+        ESP_LOGE(TAG, "lvgl_port_add_disp 失败");
+        esp_err_t e = lvgl_port_deinit();
+        if (e != ESP_OK) ESP_LOGE(TAG, "lvgl_port_deinit 回滚失败: %s", esp_err_to_name(e));
+        // 2.9.0 的 deinit 由 LVGL task 完成；无 display 时该 task 每 tick 检查退出标志。
+        vTaskDelay(pdMS_TO_TICKS(10));
         return NULL;
     }
 
     // Mask the final RGB565 flush instead of using root-screen clip_corner.
     // Full-screen rounded clipping creates an ARGB layer that does not fit the
     // 24 KB LVGL pool reliably on this no-PSRAM target.
-    s_disp = disp;
-    lvgl_port_unlock();
+    lv_display_add_event_cb(s_disp, rounded_flush_event, LV_EVENT_FLUSH_START, NULL);
 
     ESP_LOGI(TAG, "LVGL 就绪，全局圆角=%d，外部填充=黑色", BSP_LVGL_SCREEN_RADIUS);
     return s_disp;

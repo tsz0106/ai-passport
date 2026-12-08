@@ -11,13 +11,12 @@
 #include "bsp_battery.h"
 #include "bsp_pins.h"      // 错误日志里要打印 BSP_LCD_* 引脚号
 #include "demo.h"
+#include "app_ui.h"
 #include "demo_navigation.h"
-#include "key_guard.h"
 #include "ui_pixel.h"
 #include "lvgl.h"
 #include "esp_log.h"
 #include "esp_sleep.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -39,6 +38,8 @@ static const demo_entry_t DEMOS[] = {
       .key = demo_ble_key, .start = demo_ble_start, .stop = demo_ble_stop },
     { .name = "Low Power", .enter = demo_low_power_enter, .exit = demo_low_power_exit,
       .key = demo_low_power_key, .start = demo_low_power_start, .stop = demo_low_power_stop },
+    { .name = "Tasks", .enter = demo_tasks_enter, .exit = demo_tasks_exit,
+      .key = demo_tasks_key, .start = demo_tasks_start, .stop = demo_tasks_stop },
 };
 #define DEMO_COUNT (sizeof(DEMOS) / sizeof(DEMOS[0]))
 #define INPUT_QUEUE_DEPTH 8
@@ -51,43 +52,51 @@ typedef struct {
 // 各外设初始化结果:失败的项在菜单里标 [FAIL] 且不允许进入。
 static bool s_ok[DEMO_COUNT];
 
-static lv_obj_t *s_menu_scr;
-static lv_obj_t *s_cards[DEMO_COUNT];
+static app_ui_screen_t s_menu_ui;
 static lv_obj_t *s_rows[DEMO_COUNT];
-static lv_obj_t *s_mascot;
 static demo_navigation_t s_navigation;
 static QueueHandle_t s_input_queue;
 static TaskHandle_t s_input_task;
 static volatile bool s_input_ready;
 
 static void menu_refresh(void) {
+    // 状态条右侧：电量百分比(没有电量计则显示 NO BATT)
+    if (bsp_lvgl_lock(500)) {
+        const int soc = bsp_battery_soc();
+        char right[24];
+        snprintf(right, sizeof(right), soc >= 0 ? "BAT %d%%" : "NO BATT", soc >= 0 ? soc : 0);
+        app_ui_set_right(&s_menu_ui, right);
+        app_ui_set_live(&s_menu_ui, true);
+        bsp_lvgl_unlock();
+    }
+
     for (size_t i = 0; i < DEMO_COUNT; i++) {
-        lv_label_set_text_fmt(s_rows[i], "%s%s",
-                              DEMOS[i].name,
-                              s_ok[i] ? "" : "  [FAIL]");
-        ui_pixel_set_selected(s_cards[i], i == s_navigation.selected, s_ok[i]);
-        lv_obj_set_style_text_color(s_rows[i],
-            s_ok[i] ? lv_color_hex(UI_INK) : lv_color_hex(0x7A2020), 0);
+        char index[16];
+        char name[24];
+        snprintf(index, sizeof(index), "%02u", (unsigned)(i + 1));
+        // 全大写，贴合终端风
+        snprintf(name, sizeof(name), "%s", DEMOS[i].name);
+        for (char *c = name; *c; c++) {
+            if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');
+        }
+        app_ui_list_row_update(s_rows[i], index, name, s_ok[i] ? "" : "FAIL",
+                               i == s_navigation.selected);
     }
 }
 
 static void menu_build(void) {
-    s_menu_scr = ui_pixel_screen_create("FoloToy");
+    app_ui_screen_init(&s_menu_ui, "PASSPORT_TASKS", "BAT --%");
 
     for (size_t i = 0; i < DEMO_COUNT; i++) {
-        int x = 11 + (int)(i % 2) * 112;
-        int y = 52 + (int)(i / 2) * 47;
-        s_cards[i] = ui_pixel_panel_create(s_menu_scr, x, y, 102, 40, UI_PAPER);
-        s_rows[i] = lv_label_create(s_cards[i]);
-        lv_obj_set_style_text_font(s_rows[i], &lv_font_montserrat_14, 0);
-        lv_obj_set_style_text_align(s_rows[i], LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_center(s_rows[i]);
+        char index[16];
+        snprintf(index, sizeof(index), "%02u", (unsigned)(i + 1));
+        s_rows[i] = app_ui_list_row(s_menu_ui.screen, 40 + (int)i * 24, index,
+                                    DEMOS[i].name, "", i == s_navigation.selected);
     }
 
-    s_mascot = ui_pixel_mascot_create(s_menu_scr, 101, 242);
-
+    app_ui_log(&s_menu_ui, "up/dn pick · ok open");
     menu_refresh();
-    lv_screen_load(s_menu_scr);
+    lv_screen_load(s_menu_ui.screen);
 }
 
 static void enter_menu(void) {
@@ -132,13 +141,12 @@ static void process_input(const input_event_t *input) {
         &s_navigation, nav_input, s_ok[s_navigation.selected]);
     if (result.action == DEMO_NAV_ACTION_REFRESH) {
         menu_refresh();
-        ui_pixel_mascot_jump(s_mascot);
     } else if (result.action == DEMO_NAV_ACTION_ENTER) {
         const demo_entry_t *demo = &DEMOS[result.index];
-        ui_pixel_mascot_jump(s_mascot);
-        lv_obj_delete(s_menu_scr);
-        s_menu_scr = NULL;
-        s_mascot = NULL;
+        lv_obj_delete(s_menu_ui.screen);
+        s_menu_ui.screen = NULL;
+        s_menu_ui.title = s_menu_ui.dot = s_menu_ui.right = s_menu_ui.log = NULL;
+        for (size_t i = 0; i < DEMO_COUNT; i++) s_rows[i] = NULL;
         demo->enter();
         bsp_lvgl_unlock();
 
@@ -184,31 +192,9 @@ static void input_dispatch_deinit(void) {
     }
 }
 
-// Waking from deep sleep by key reboots the chip while that key is still held: the
-// button component starts a few hundred milliseconds later, registers a press that
-// is already down, and grades it a long press once it has been down for its
-// threshold (500 ms here), so an unintended action fires almost immediately. Drop
-// key actions until that press comes up; the deadline is only a safety net so a
-// stuck key cannot leave the pad dead. The state machine lives in key_guard.h so it
-// can be unit-tested without the rest of the demo.
-#define KEY_GUARD_MAX_US (10LL * 1000 * 1000)
-static key_guard_t s_key_guard;
-
 // button callbacks run on the shared esp_timer task; enqueue only and return immediately.
 static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev, void *user) {
     (void)user;
-    // Consume the guard before the readiness check: a release can arrive after the
-    // post-init voltage sample but before input dispatch is ready, and dropping it
-    // here would leave the guard armed to swallow the next real press.
-    const bool was_armed = s_key_guard.armed;
-    if (key_guard_consume(&s_key_guard, ev == BSP_BTN_RELEASE, esp_timer_get_time())) {
-        // The release and the deadline both arrive on this task; log the disarm
-        // transition once it happens.
-        if (was_armed && !s_key_guard.armed) {
-            ESP_LOGI(TAG, "唤醒键已松手,按键恢复响应");
-        }
-        return;
-    }
     if (!s_input_ready || !s_input_queue) return;
     const input_event_t input = { .btn = btn, .event = ev };
     (void)xQueueSend(s_input_queue, &input, 0);
@@ -216,14 +202,9 @@ static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev, void *user) {
 
 void app_main(void) {
     ESP_LOGI(TAG, "FoloToy AI Passport BSP demo 启动");
-    const uint32_t wake_causes = esp_sleep_get_wakeup_causes();
-    if (wake_causes & ~(1u << ESP_SLEEP_WAKEUP_UNDEFINED)) {
-        ESP_LOGI(TAG, "休眠唤醒原因位图: 0x%02x", (unsigned)wake_causes);
-    }
-    // 按键唤醒时,那颗键在整个启动期间还按着。先挡住它的动作(见 on_key)。
-    if (wake_causes & (1u << ESP_SLEEP_WAKEUP_GPIO)) {
-        key_guard_arm(&s_key_guard, esp_timer_get_time(), KEY_GUARD_MAX_US);
-        ESP_LOGI(TAG, "按键唤醒:先屏蔽按键动作,直到那颗键松手");
+    esp_sleep_wakeup_cause_t wakeup = esp_sleep_get_wakeup_cause();
+    if (wakeup != ESP_SLEEP_WAKEUP_UNDEFINED) {
+        ESP_LOGI(TAG, "休眠唤醒原因: %d", wakeup);
     }
 
     bsp_i2c_init();
@@ -253,20 +234,13 @@ void app_main(void) {
     } else if (button_err != ESP_OK) {
         ESP_LOGE(TAG, "按键初始化失败: %s", esp_err_to_name(button_err));
         input_dispatch_deinit();
-    } else if (s_key_guard.armed) {
-        // 若唤醒键在按键驱动启动前就已松手,组件不会产生 release 事件,守卫会一直
-        // 拦到兜底。初始化完成后按真实电压同步一次:已松手立即撤防。
-        const bool released = bsp_button_read_mv() >= BSP_BTN_MV_RELEASED_MIN;
-        key_guard_sync_released(&s_key_guard, released);
-        if (!s_key_guard.armed) {
-            ESP_LOGI(TAG, "唤醒键在按键驱动启动前已松手,提前撤防");
-        }
     }
     s_ok[2] = (bsp_audio_init() == ESP_OK);
     s_ok[3] = (bsp_battery_init() == ESP_OK);
     s_ok[4] = true;                                    // 页面内按需初始化并显示错误
     s_ok[5] = true;
     s_ok[6] = true;
+    s_ok[7] = true;
 
     if (bsp_lvgl_lock(1000)) {
         enter_menu();
