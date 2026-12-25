@@ -1,0 +1,35 @@
+{
+  "schemaVersion": "0.1.0",
+  "genesisSeed": "GEN-4A9C-01E7",
+  "specimenId": "QR-01E7",
+  "status": "DORMANT",
+  "stage": 0,
+  "rev": 1,
+  "nutrients": {
+    "totalFeeds": 0,
+    "commits": 0,
+    "ciGreen": 0,
+    "lateNightFixes": 0,
+    "mergedPrs": 0,
+    "audioFeeds": 0,
+    "radioScans": 0,
+    "bpm": 72
+  },
+  "wave": {
+    "mechanical": 34,
+    "nonMechanical": 33,
+    "matter": 33
+  },
+  "spectrum": 0,
+  "morphology": {
+    "layers": [0, 0, 0, 0, 0],
+    "palette": 0,
+    "harmonics": [4, 3]
+  },
+  "history": {
+    "originFork": "dropstudio-design/ai-passport",
+    "lastFeedIso": "",
+    "resonanceTrail": []
+  },
+  "extensions": {}
+}

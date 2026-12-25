@@ -126,7 +126,16 @@ run_static_checks() {
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_check_glyphs.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_verify_firmware.py
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_archive_firmware.py
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_qr_pet_core.c main/qr_pet_core.c main/qr_pet_synth.c \
+        -o "${test_dir}/test_qr_pet_core"
+    "${test_dir}/test_qr_pet_core"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_qr_pet_fountain.c main/qr_pet_core.c main/qr_pet_fountain.c \
+        -o "${test_dir}/test_qr_pet_fountain"
+    "${test_dir}/test_qr_pet_fountain"
     PYTHONDONTWRITEBYTECODE=1 python3 tests/test_install_passport_skills.py
+    PYTHONDONTWRITEBYTECODE=1 python3 tests/test_passport_feed.py
     rm -rf "${test_dir}"
     echo "Host tests: PASS"
     if [[ "${actionlint_skipped}" == 1 ]]; then

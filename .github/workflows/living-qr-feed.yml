@@ -1,0 +1,84 @@
+name: Living QR Nutrient Feed
+
+on:
+  push:
+    branches:
+      - "feature/qr-pet-passport"
+      - "main"
+    paths-ignore:
+      - "passport/specimen.json"
+      - "passport/living-qr.svg"
+  pull_request:
+    types:
+      - closed
+  workflow_dispatch:
+    inputs:
+      event:
+        description: "Nutrient profile to feed the specimen"
+        required: true
+        default: "commit"
+        type: choice
+        options:
+          - commit
+          - ci_green
+          - hotfix
+          - pr_merge
+          - audio_low
+          - audio_pulse
+          - audio_organic
+          - radio_scan
+
+permissions:
+  contents: write
+
+concurrency:
+  group: living-qr-feed-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  feed:
+    name: Feed Living QR Specimen
+    runs-on: ubuntu-latest
+    if: >-
+      (github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true) ||
+      (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(qr-pet):'))
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 1
+
+      - name: Feed specimen and render matrix SVG
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_EVENT: ${{ inputs.event }}
+          REPO_SLUG: ${{ github.repository }}
+          ACTOR_NAME: ${{ github.actor }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          feed_event="commit"
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            feed_event="${DISPATCH_EVENT:-commit}"
+          elif [[ "${EVENT_NAME}" == "pull_request" ]]; then
+            feed_event="pr_merge"
+          fi
+          python3 passport/feed_qr.py \
+            --event "${feed_event}" \
+            --repo "${REPO_SLUG}" \
+            --actor "${ACTOR_NAME}" \
+            --commit-msg "${COMMIT_MSG}"
+
+      - name: Commit updated specimen
+        run: |
+          set -euo pipefail
+          if git diff --quiet passport/specimen.json passport/living-qr.svg; then
+            echo "No specimen changes to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add passport/specimen.json passport/living-qr.svg
+          git commit -m "chore(qr-pet): feed living qr specimen [skip ci]"
+          git push

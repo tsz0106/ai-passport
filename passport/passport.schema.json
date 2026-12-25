@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/dropstudio-design/ai-passport/blob/feature/qr-pet-passport/passport/passport.schema.json",
+  "title": "Living QR Passport Specimen",
+  "description": "Minimal interoperable state schema for a Living QR specimen shared between GitHub Actions feeding, optical Fountain Code transfer, and ESP32-C3 Passport hardware. Unknown keys inside extensions MUST be preserved verbatim across forks.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "genesisSeed",
+    "specimenId",
+    "status",
+    "stage",
+    "rev",
+    "nutrients",
+    "wave",
+    "spectrum",
+    "morphology",
+    "history",
+    "extensions"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "0.1.0",
+      "description": "Semantic version of the core passport specimen schema."
+    },
+    "genesisSeed": {
+      "type": "string",
+      "pattern": "^GEN-[0-9A-F]{4}-[0-9A-F]{4}$",
+      "description": "Immutable birth seed derived from fork owner hash or device MAC."
+    },
+    "specimenId": {
+      "type": "string",
+      "pattern": "^[A-Z0-9_-]{3,24}$",
+      "description": "Human-readable specimen tag."
+    },
+    "status": {
+      "type": "string",
+      "enum": ["DORMANT", "STIRRING", "MUTATING", "AWAKE"],
+      "description": "Current lifecycle state of the 2D matrix."
+    },
+    "stage": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3,
+      "description": "Awakening stage: 0=Dormant (ECC-L), 1=Stirring (ECC-M), 2=Mutating (ECC-Q), 3=Awake Fountain Stream (ECC-H)."
+    },
+    "rev": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Monotonic state revision counter incremented on every nutrient feed or mutation."
+    },
+    "nutrients": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "totalFeeds",
+        "commits",
+        "ciGreen",
+        "lateNightFixes",
+        "mergedPrs",
+        "audioFeeds",
+        "radioScans",
+        "bpm"
+      ],
+      "properties": {
+        "totalFeeds": { "type": "integer", "minimum": 0 },
+        "commits": { "type": "integer", "minimum": 0 },
+        "ciGreen": { "type": "integer", "minimum": 0 },
+        "lateNightFixes": { "type": "integer", "minimum": 0 },
+        "mergedPrs": { "type": "integer", "minimum": 0 },
+        "audioFeeds": { "type": "integer", "minimum": 0 },
+        "radioScans": { "type": "integer", "minimum": 0 },
+        "bpm": { "type": "integer", "minimum": 40, "maximum": 200 }
+      }
+    },
+    "wave": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mechanical", "nonMechanical", "matter"],
+      "description": "Three-axis wave distribution. Values must sum to 100.",
+      "properties": {
+        "mechanical": { "type": "integer", "minimum": 5, "maximum": 90 },
+        "nonMechanical": { "type": "integer", "minimum": 5, "maximum": 90 },
+        "matter": { "type": "integer", "minimum": 5, "maximum": 90 }
+      }
+    },
+    "spectrum": {
+      "type": "integer",
+      "minimum": -100,
+      "maximum": 100,
+      "description": "Organic/chaotic (-100) to ordered/structured (+100) drift."
+    },
+    "morphology": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["layers", "palette", "harmonics"],
+      "description": "Procedural 5-layer geometry and color encoding compatible with 2D/3D renderers.",
+      "properties": {
+        "layers": {
+          "type": "array",
+          "minItems": 5,
+          "maxItems": 5,
+          "items": { "type": "integer", "minimum": 0, "maximum": 3 }
+        },
+        "palette": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "harmonics": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer", "minimum": 2, "maximum": 7 }
+        }
+      }
+    },
+    "history": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["originFork", "lastFeedIso", "resonanceTrail"],
+      "properties": {
+        "originFork": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "lastFeedIso": { "type": "string" },
+        "resonanceTrail": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "type": "string", "maxLength": 32 }
+        }
+      }
+    },
+    "extensions": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Fork-private or downstream experimental fields. Tools MUST preserve unknown keys untouched."
+    }
+  }
+}
