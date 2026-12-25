@@ -1,34 +1,43 @@
 {
   "schemaVersion": "0.1.0",
-  "genesisSeed": "GEN-4A9C-01E7",
-  "specimenId": "QR-01E7",
+  "genesisSeed": "GEN-6658-F3BD",
+  "specimenId": "QR-F3BD",
   "status": "DORMANT",
   "stage": 0,
-  "rev": 1,
+  "rev": 2,
   "nutrients": {
-    "totalFeeds": 0,
-    "commits": 0,
+    "totalFeeds": 1,
+    "commits": 1,
     "ciGreen": 0,
     "lateNightFixes": 0,
     "mergedPrs": 0,
     "audioFeeds": 0,
     "radioScans": 0,
-    "bpm": 72
+    "bpm": 76
   },
   "wave": {
-    "mechanical": 34,
-    "nonMechanical": 33,
-    "matter": 33
+    "mechanical": 38,
+    "nonMechanical": 35,
+    "matter": 27
   },
-  "spectrum": 0,
+  "spectrum": 3,
   "morphology": {
-    "layers": [0, 0, 0, 0, 0],
+    "layers": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
     "palette": 0,
-    "harmonics": [4, 3]
+    "harmonics": [
+      4,
+      3
+    ]
   },
   "history": {
-    "originFork": "dropstudio-design/ai-passport",
-    "lastFeedIso": "",
+    "originFork": "tsz0106/ai-passport",
+    "lastFeedIso": "2026-12-25T14:52:48Z",
     "resonanceTrail": []
   },
   "extensions": {}
